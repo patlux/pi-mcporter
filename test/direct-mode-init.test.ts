@@ -2,14 +2,14 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import type { Runtime, ServerToolInfo } from "mcporter";
+import type { Runtime, ServerDefinition, ServerToolInfo } from "mcporter";
 
 describe("extension startup modes", () => {
   it("does not start the runtime during extension load", async () => {
     vi.resetModules();
 
     const createRuntime = vi.fn();
-    vi.doMock("mcporter", () => ({ createRuntime }));
+    mockMcporter(createRuntime);
 
     const homeDirectory = await mkdtemp(join(tmpdir(), "pi-mcporter-home-"));
     const previousHome = process.env.HOME;
@@ -39,7 +39,7 @@ describe("extension startup modes", () => {
     vi.resetModules();
 
     const createRuntime = vi.fn();
-    vi.doMock("mcporter", () => ({ createRuntime }));
+    mockMcporter(createRuntime);
 
     const homeDirectory = await mkdtemp(join(tmpdir(), "pi-mcporter-home-"));
     const previousHome = process.env.HOME;
@@ -85,9 +85,9 @@ describe("extension startup modes", () => {
         demoTool(server, "create_item"),
       ]);
     const runtime = createRuntimeStub(listTools, ["alpha"]);
-    vi.doMock("mcporter", () => ({
-      createRuntime: vi.fn().mockResolvedValue(runtime),
-    }));
+    const createGeneratedKeepAliveRuntime = mockMcporter(
+      vi.fn().mockResolvedValue(runtime),
+    );
 
     const homeDirectory = await mkdtemp(join(tmpdir(), "pi-mcporter-home-"));
     const settingsDirectory = join(homeDirectory, ".pi", "agent");
@@ -111,6 +111,10 @@ describe("extension startup modes", () => {
       });
 
       expect(listTools).toHaveBeenCalledTimes(1);
+      expect(createGeneratedKeepAliveRuntime).toHaveBeenCalledWith(
+        runtime,
+        expect.objectContaining({ name: "alpha" }),
+      );
       expect(result).toMatchObject({
         systemPrompt: expect.stringContaining(
           "MCPorter preloaded MCP catalog metadata for this turn.",
@@ -142,7 +146,7 @@ describe("extension startup modes", () => {
     vi.resetModules();
 
     const createRuntime = vi.fn();
-    vi.doMock("mcporter", () => ({ createRuntime }));
+    mockMcporter(createRuntime);
 
     const homeDirectory = await mkdtemp(join(tmpdir(), "pi-mcporter-home-"));
     const settingsDirectory = join(homeDirectory, ".pi", "agent");
@@ -239,7 +243,7 @@ describe("extension startup modes", () => {
     const settingsPath = join(settingsDirectory, "mcporter.json");
     const previousHome = process.env.HOME;
     const previousConfig = process.env.MCPORTER_CONFIG;
-    vi.doMock("mcporter", () => ({ createRuntime }));
+    mockMcporter(createRuntime);
 
     await mkdir(settingsDirectory, { recursive: true });
     await writeFile(settingsPath, '{"mode":"preload"', "utf8");
@@ -294,7 +298,7 @@ describe("extension startup modes", () => {
     const createRuntime = vi
       .fn()
       .mockRejectedValue(new Error("missing mcporter config"));
-    vi.doMock("mcporter", () => ({ createRuntime }));
+    mockMcporter(createRuntime);
 
     const homeDirectory = await mkdtemp(join(tmpdir(), "pi-mcporter-home-"));
     const settingsDirectory = join(homeDirectory, ".pi", "agent");
@@ -357,7 +361,7 @@ describe("extension startup modes", () => {
     const runtime = createRuntimeStub(async () => [], []);
     const createRuntime = vi.fn().mockResolvedValue(runtime);
     let beforeAgentStart: (() => Promise<void>) | undefined;
-    vi.doMock("mcporter", () => ({ createRuntime }));
+    mockMcporter(createRuntime);
 
     const homeDirectory = await mkdtemp(join(tmpdir(), "pi-mcporter-home-"));
     const settingsDirectory = join(homeDirectory, ".pi", "agent");
@@ -418,6 +422,22 @@ describe("extension startup modes", () => {
   });
 });
 
+function mockMcporter(createRuntime: unknown) {
+  const createGeneratedKeepAliveRuntime = vi.fn(
+    async (runtime: Runtime, _definition: ServerDefinition) => ({
+      runtime,
+      close: async () => {},
+    }),
+  );
+
+  vi.doMock("mcporter", () => ({
+    createRuntime,
+    createGeneratedKeepAliveRuntime,
+  }));
+
+  return createGeneratedKeepAliveRuntime;
+}
+
 function demoTool(
   server: string,
   name: string,
@@ -434,10 +454,15 @@ function createRuntimeStub(
   listTools: Runtime["listTools"],
   servers: string[],
 ): Runtime {
+  const definitions: ServerDefinition[] = servers.map((name) => ({
+    name,
+    command: { kind: "http", url: new URL("https://example.com") },
+  }));
+
   return {
     listServers: () => [...servers],
     listTools,
-    getDefinitions: () => [],
+    getDefinitions: () => definitions,
     getDefinition: () => {
       throw new Error("not implemented");
     },

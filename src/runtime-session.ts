@@ -1,4 +1,8 @@
-import { createRuntime, type Runtime } from "mcporter";
+import {
+  createGeneratedKeepAliveRuntime,
+  createRuntime,
+  type Runtime,
+} from "mcporter";
 import { attachSecretEnvToRuntime } from "./secret-env.js";
 import type { McporterServerSettings } from "./settings.js";
 
@@ -61,7 +65,7 @@ export class RuntimeSession {
             },
           });
           attachSecretEnvToRuntime(runtime, mcpServers);
-          return runtime;
+          return createKeepAliveAwareRuntime(runtime);
         })
         .then(async (created) => {
           if (generation !== this.generation) {
@@ -99,4 +103,15 @@ export class RuntimeSession {
       throw new StaleRuntimeSessionError();
     }
   }
+}
+
+async function createKeepAliveAwareRuntime(base: Runtime): Promise<Runtime> {
+  let runtime = base;
+
+  for (const definition of base.getDefinitions()) {
+    const context = await createGeneratedKeepAliveRuntime(runtime, definition);
+    runtime = context.runtime;
+  }
+
+  return runtime;
 }
